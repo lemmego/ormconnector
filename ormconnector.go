@@ -23,6 +23,7 @@ import (
 
 // Provider connects the ORM during application bootstrap.
 type Provider struct {
+	gpaProvider gpa.Provider
 	// UseGPA additionally registers a gpaorm provider, so repositories
 	// resolved through gpa.MustGet keep working while code migrates over.
 	UseGPA bool
@@ -59,7 +60,7 @@ type Provider struct {
 }
 
 // Provide opens the connection and registers it with the application.
-func (p *Provider) Provide(a app.App) error {
+func (p *Provider) Provide(a *app.ProviderContext) error {
 	settings := p.Config
 	connName := p.Connection
 	if settings.Driver == "" {
@@ -79,23 +80,28 @@ func (p *Provider) Provide(a app.App) error {
 	p.connName = connName
 	p.dialect, _ = db.ParseDialect(settings.Driver)
 
-	a.AddService(ormDB)
+	if err := a.Register(ormDB); err != nil {
+		return err
+	}
 
 	if p.UseGPA {
 		provider := gpaorm.New(ormDB)
 		if err := provider.Configure(settings); err != nil {
 			return err
 		}
+		if err := a.Register(provider); err != nil {
+			return err
+		}
 		gpa.RegisterDefault(provider)
-		a.AddService(provider)
+		p.gpaProvider = provider
 	}
 
 	// Publish the connection under the shared seam so framework packages
 	// that need a table can find it without naming *orm.DB. This is outside
 	// the UseGPA branch on purpose: the seam is about the pool, not about
 	// which abstraction the application writes its own queries through.
-	db.Register(a, p)
-	return nil
+	_, err = db.Register(a, p)
+	return err
 }
 
 // AddCommands contributes the descriptor generator as a CLI command, so the
@@ -107,8 +113,9 @@ func (p *Provider) AddCommands() []app.Command {
 
 // Shutdown closes the connection.
 func (p *Provider) Shutdown(ctx context.Context) error {
-	if p.UseGPA {
-		gpa.Registry().RemoveAll()
+	if p.gpaProvider != nil {
+		gpa.Registry().Unregister("default", p.gpaProvider)
+		p.gpaProvider = nil
 	}
 	if p.sqlDB != nil {
 		return p.sqlDB.Close()

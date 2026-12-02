@@ -20,7 +20,7 @@ func LoadProviders() []app.Provider {
 Then reach the connection from a handler or service:
 
 ```go
-db := app.Get[*orm.DB](a)          // or ormconnector.Get(a)
+db := a.Services().MustGet[*orm.DB]()          // or ormconnector.Get(a)
 users, err := db.Model[User]().Where(orm.Eq("active", true)).All(ctx)
 ```
 

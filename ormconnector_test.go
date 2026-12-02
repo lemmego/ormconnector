@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lemmego/api/app"
 	"github.com/lemmego/gpa"
 	"github.com/lemmego/gpaorm"
 	"github.com/lemmego/migration"
@@ -178,27 +179,28 @@ func TestProviderShutdownIsSafeWhenUnused(t *testing.T) {
 }
 
 func TestProviderRegistersGPAProvider(t *testing.T) {
-	db, err := Connect(gpa.Config{Driver: "sqlite", Database: ":memory:", MaxOpenConns: 1})
-	if err != nil {
+	provider := &Provider{
+		UseGPA: true,
+		Config: gpa.Config{Driver: "sqlite", Database: ":memory:", MaxOpenConns: 1},
+	}
+	engine := app.Configure(app.WithProviders([]app.Provider{provider}))
+	t.Cleanup(func() { _ = engine.Shutdown(context.Background()) })
+	if err := engine.Boot(); err != nil {
 		t.Fatal(err)
 	}
-	provider := &Provider{UseGPA: true, db: db, sqlDB: db.SQLDB()}
-
-	gpa.RegisterDefault(gpaorm.New(db))
 	resolved, err := gpa.Get[*gpaorm.Provider]()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resolved.ProviderInfo().Name != gpaorm.ProviderName {
-		t.Fatalf("unexpected provider name: %s", resolved.ProviderInfo().Name)
+	if fromApp, err := engine.Services().Require[*gpaorm.Provider](); err != nil || fromApp != resolved {
+		t.Fatalf("app GPA binding = %v, %v", fromApp, err)
 	}
 
-	if err := provider.Shutdown(context.Background()); err != nil {
+	if err := engine.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	// Shutdown clears the registry when it owns it.
 	if _, err := gpa.Get[*gpaorm.Provider](); err == nil {
-		t.Fatal("expected the registry to be cleared on shutdown")
+		t.Fatal("expected shutdown to unregister its own GPA provider")
 	}
 }
 

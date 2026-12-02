@@ -38,7 +38,8 @@ func TestProvideRegistersConnection(t *testing.T) {
 
 			a := app.Configure()
 			p := &Provider{UseGPA: useGPA}
-			if err := p.Provide(a); err != nil {
+			a.WithProviders([]app.Provider{p})
+			if err := a.Boot(); err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = p.Shutdown(context.Background()) })
